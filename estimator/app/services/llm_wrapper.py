@@ -48,6 +48,24 @@ def _estimate_cost(model: str, tokens_in: int, tokens_out: int) -> float:
     return round((tokens_in * costs["input"] + tokens_out * costs["output"]) / 1_000_000, 6)
 
 
+def _meta_from_completion(
+    completion: Any, *, target_model: str, latency_ms: int
+) -> dict[str, Any]:
+    """Build the standard ``meta`` dict from an Instructor raw completion."""
+    usage = getattr(completion, "usage", None)
+    input_tokens = getattr(usage, "prompt_tokens", 0) or 0 if usage else 0
+    output_tokens = getattr(usage, "completion_tokens", 0) or 0 if usage else 0
+    model = _normalise_model_name(getattr(completion, "model", None) or target_model)
+    return {
+        "model": model,
+        "provider": _provider_from_model(model),
+        "latency_ms": latency_ms,
+        "tokens_in": input_tokens,
+        "tokens_out": output_tokens,
+        "cost_usd": _estimate_cost(model, input_tokens, output_tokens),
+    }
+
+
 def _normalise_model_name(model: str) -> str:
     """Strip provider prefixes like ``anthropic/`` that LiteLLM may emit."""
     return model.split("/", 1)[1] if "/" in model else model
@@ -214,7 +232,7 @@ class LLMWrapper:
         )
         t0 = time.perf_counter()
         try:
-            result = self._instructor.chat.completions.create(
+            result, completion = self._instructor.chat.completions.create_with_completion(
                 model=target_model,
                 api_key=api_key,
                 timeout=self.timeout,
@@ -234,11 +252,9 @@ class LLMWrapper:
             raise
 
         latency_ms = int((time.perf_counter() - t0) * 1000)
-        meta = {
-            "model": _normalise_model_name(target_model),
-            "provider": _provider_from_model(target_model),
-            "latency_ms": latency_ms,
-        }
+        meta = _meta_from_completion(
+            completion, target_model=target_model, latency_ms=latency_ms
+        )
         log.info(
             "llm_structured_chat_completed",
             model=meta["model"],
@@ -259,7 +275,8 @@ class LLMWrapper:
     ) -> tuple[T, dict[str, Any]]:
         """Run the LLM with Instructor and return ``(model_instance, meta)``.
 
-        ``meta`` includes ``model``, ``provider`` and ``latency_ms``. Instructor
+        ``meta`` includes ``model``, ``provider``, ``latency_ms``, token usage
+        and ``cost_usd``. Instructor
         re-prompts the LLM up to ``max_retries`` times when a Pydantic validator
         raises, feeding the ``ValueError`` message back to the model.
 
@@ -285,7 +302,7 @@ class LLMWrapper:
         )
         t0 = time.perf_counter()
         try:
-            result = self._instructor.chat.completions.create(
+            result, completion = self._instructor.chat.completions.create_with_completion(
                 model=target_model,
                 api_key=api_key,
                 timeout=self.timeout,
@@ -305,11 +322,9 @@ class LLMWrapper:
             raise
 
         latency_ms = int((time.perf_counter() - t0) * 1000)
-        meta = {
-            "model": _normalise_model_name(target_model),
-            "provider": _provider_from_model(target_model),
-            "latency_ms": latency_ms,
-        }
+        meta = _meta_from_completion(
+            completion, target_model=target_model, latency_ms=latency_ms
+        )
         log.info(
             "llm_structured_call_completed",
             model=meta["model"],

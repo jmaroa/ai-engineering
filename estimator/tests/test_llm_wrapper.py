@@ -130,6 +130,8 @@ def test_complete_structured_chat_forwards_messages(wrapper: LLMWrapper) -> None
     """Conversational structured call: caller passes the full ``messages``
     list (system + history + current user) and Instructor returns a Pydantic
     model atomically."""
+    from unittest.mock import MagicMock
+
     from pydantic import BaseModel
 
     class _Answer(BaseModel):
@@ -143,8 +145,14 @@ def test_complete_structured_chat_forwards_messages(wrapper: LLMWrapper) -> None
     ]
 
     expected = _Answer(text="ok")
+    completion = MagicMock()
+    completion.usage.prompt_tokens = 120
+    completion.usage.completion_tokens = 30
+    completion.model = "gpt-4o-mini"
     with patch.object(
-        wrapper._instructor.chat.completions, "create", return_value=expected
+        wrapper._instructor.chat.completions,
+        "create_with_completion",
+        return_value=(expected, completion),
     ) as mocked:
         result, meta = wrapper.complete_structured_chat(
             messages=messages,
@@ -158,17 +166,24 @@ def test_complete_structured_chat_forwards_messages(wrapper: LLMWrapper) -> None
     assert kwargs["model"] == "gpt-4o-mini"
     assert meta["model"] == "gpt-4o-mini"
     assert meta["provider"] == "openai"
+    assert meta["tokens_in"] == 120
+    assert meta["tokens_out"] == 30
+    assert meta["cost_usd"] > 0
     assert "latency_ms" in meta
 
 
 def test_complete_structured_chat_uses_anthropic_key_for_claude(wrapper: LLMWrapper) -> None:
+    from unittest.mock import MagicMock
+
     from pydantic import BaseModel
 
     class _Answer(BaseModel):
         text: str
 
     with patch.object(
-        wrapper._instructor.chat.completions, "create", return_value=_Answer(text="x")
+        wrapper._instructor.chat.completions,
+        "create_with_completion",
+        return_value=(_Answer(text="x"), MagicMock()),
     ) as mocked:
         wrapper.complete_structured_chat(
             messages=[{"role": "user", "content": "hi"}],

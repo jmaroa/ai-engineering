@@ -26,3 +26,6 @@ venv/
 
 # Session guides / docs
 docs/
+
+# Stress-test fixtures (regenerate with evals/stress/fixtures/build_pdfs.py)
+evals/stress/fixtures/attach_*.pdf

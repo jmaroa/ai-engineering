@@ -43,6 +43,7 @@ from app.schemas.estimation import (
     OutputFormat,
     ProjectType,
 )
+from app.schemas.observation import TurnObservation
 from app.services.boss import Boss
 from app.services.cache import EstimationCache
 from app.services.critic import Critic
@@ -177,6 +178,7 @@ class EstimationService:
         detail_level: DetailLevel,
         output_format: OutputFormat,
         tier: Tier | None = None,
+        attachments_total_chars: int = 0,
     ) -> EstimationResponse:
         """Multi-turn estimation pipeline (Session 5).
 
@@ -267,6 +269,25 @@ class EstimationService:
             llm_wrapper=self.llm_wrapper,
             model=self.metadata_extractor_model,
         )
+
+        session.turn_count += 1
+        observation = TurnObservation(
+            turn_index=session.turn_count,
+            session_id=session.session_id,
+            enriched_transcript_chars=len(transcript),
+            attachments_total_chars=attachments_total_chars,
+            messages_in_window=len(session.history.messages),
+            anchors_count=len(session.history.anchors),
+            summary_chars=len(session.history.summary or ""),
+            tokens_in=meta.get("tokens_in", 0),
+            tokens_out=meta.get("tokens_out", 0),
+            cost_usd=meta.get("cost_usd", 0.0),
+            latency_ms=meta["latency_ms"],
+            cache_hit_kind="none",
+            last_resolved_tier=session.last_resolved_tier,
+        )
+        session.last_turn_observation = observation
+        log.info("turn_observed", **observation.model_dump())
 
         return EstimationResponse(
             result=result,

@@ -24,6 +24,7 @@ import structlog
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
+from app.schemas.observation import TurnObservation
 from app.attachments.extractor import (
     AttachmentExtractionError,
     UnsupportedAttachmentError,
@@ -61,8 +62,12 @@ class SessionInfoResponse(BaseModel):
     metadata: ProjectMetadata
     anchors_count: int = 0
     summary_chars: int = 0
+    summary: str | None = None
+    anchor_texts: list[str] = Field(default_factory=list)
     last_resolved_tier: str | None = None
     last_tier_rule: str | None = None
+    turn_count: int = 0
+    last_turn: TurnObservation | None = None
 
 
 @router.post("", response_model=CreateSessionResponse, status_code=201)
@@ -90,8 +95,12 @@ def get_session(
         metadata=session.metadata,
         anchors_count=len(session.history.anchors),
         summary_chars=len(session.history.summary or ""),
+        summary=session.history.summary,
+        anchor_texts=[m.content for m in session.history.anchors],
         last_resolved_tier=session.last_resolved_tier,
         last_tier_rule=session.last_tier_rule,
+        turn_count=session.turn_count,
+        last_turn=session.last_turn_observation,
     )
 
 
@@ -103,8 +112,9 @@ async def _resolve_session_and_enrich(
 ):
     """Shared prelude for both /estimate and /estimate-acb.
 
-    Returns ``(session, enriched_transcript)``. Raises ``HTTPException`` for
-    session/attachment problems; the caller wraps the LLM call separately.
+    Returns ``(session, enriched_transcript, attachments_total_chars)``. Raises
+    ``HTTPException`` for session/attachment problems; the caller wraps the
+    LLM call separately.
     """
     try:
         session = store.get_or_404(session_id)
@@ -141,14 +151,16 @@ async def _resolve_session_and_enrich(
             extracted.append((upload.filename, text))
 
     enriched = enrich_transcript(transcript=transcript, attachments=extracted)
+    attachments_total_chars = sum(len(text) for _, text in extracted)
     log.info(
         "session_estimate_received",
         session_id=session_id,
         transcript_chars=len(transcript),
         enriched_transcript_chars=len(enriched),
+        attachments_total_chars=attachments_total_chars,
         attachment_count=len(extracted),
     )
-    return session, enriched
+    return session, enriched, attachments_total_chars
 
 
 def _map_pipeline_errors(exc: Exception) -> HTTPException:
@@ -182,7 +194,7 @@ async def estimate_in_session(
     store: SessionStore = Depends(get_session_store),
     service: EstimationService = Depends(get_estimation_service),
 ) -> EstimationResponse:
-    session, enriched = await _resolve_session_and_enrich(
+    session, enriched, attachments_total_chars = await _resolve_session_and_enrich(
         session_id, transcript, attachments, store
     )
     try:
@@ -193,6 +205,7 @@ async def estimate_in_session(
             detail_level=detail_level,
             output_format=output_format,
             tier=tier,
+            attachments_total_chars=attachments_total_chars,
         )
     except HTTPException:
         raise
@@ -218,7 +231,7 @@ async def estimate_in_session_acb(
     iteration trail (verdict, confidence, issues per round) so callers can
     show the audit trail in their UI.
     """
-    session, enriched = await _resolve_session_and_enrich(
+    session, enriched, _attachments_total_chars = await _resolve_session_and_enrich(
         session_id, transcript, attachments, store
     )
     try:

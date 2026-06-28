@@ -105,7 +105,14 @@ class FakeLLMWrapper:
                 "kwargs": kwargs,
             }
         )
-        meta = {"model": "gpt-4o-mini", "provider": "openai", "latency_ms": 1}
+        meta = {
+            "model": "gpt-4o-mini",
+            "provider": "openai",
+            "latency_ms": 1,
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "cost_usd": 0.0,
+        }
 
         if response_model is EstimationResult:
             idx = self._turn // 2
